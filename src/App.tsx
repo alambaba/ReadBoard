@@ -48,6 +48,7 @@ function loadSavedSettings(): ReadBoardSettings {
       fontFamily: parsed.fontFamily || DEFAULT_SETTINGS.fontFamily,
       textAlign: parsed.textAlign || DEFAULT_SETTINGS.textAlign,
       voiceName: parsed.voiceName || DEFAULT_SETTINGS.voiceName,
+      elevenLabsVoiceId: parsed.elevenLabsVoiceId || "",
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -68,6 +69,8 @@ export default function App() {
   const [speechProvider, setSpeechProvider] = useState<
     "elevenlabs" | "gemini" | "browser"
   >("gemini");
+  const [hasElevenLabsKey, setHasElevenLabsKey] = useState<boolean>(false);
+  const [hasDefaultVoiceId, setHasDefaultVoiceId] = useState<boolean>(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastSpokenTextRef = useRef<string>("");
@@ -80,11 +83,21 @@ export default function App() {
     let active = true;
     fetch("/api/speech-config")
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { provider?: "elevenlabs" | "gemini" | "browser" } | null) => {
-        if (active && data?.provider) {
-          setSpeechProvider(data.provider);
+      .then(
+        (
+          data: {
+            provider?: "elevenlabs" | "gemini" | "browser";
+            hasElevenLabsKey?: boolean;
+            hasDefaultVoiceId?: boolean;
+          } | null
+        ) => {
+          if (active && data) {
+            if (data.provider) setSpeechProvider(data.provider);
+            setHasElevenLabsKey(Boolean(data.hasElevenLabsKey));
+            setHasDefaultVoiceId(Boolean(data.hasDefaultVoiceId));
+          }
         }
-      })
+      )
       .catch(() => {
         // Optional capability probe; safe to ignore offline.
       });
@@ -206,6 +219,7 @@ export default function App() {
           body: JSON.stringify({
             text: targetText,
             voiceName: settings.voiceName,
+            elevenLabsVoiceId: settings.elevenLabsVoiceId,
           }),
           signal: controller.signal,
         });
@@ -258,7 +272,14 @@ export default function App() {
         speakWithBrowserFallback(targetText);
       }
     },
-    [isGenerating, settings.voiceName, speakWithBrowserFallback, stopVoice, text]
+    [
+      isGenerating,
+      settings.elevenLabsVoiceId,
+      settings.voiceName,
+      speakWithBrowserFallback,
+      stopVoice,
+      text,
+    ]
   );
 
   const handlePaste = useCallback(async () => {
@@ -626,6 +647,8 @@ export default function App() {
         isOpen={isSettingsOpen}
         settings={settings}
         speechProvider={speechProvider}
+        hasElevenLabsKey={hasElevenLabsKey}
+        hasDefaultVoiceId={hasDefaultVoiceId}
         onChange={setSettings}
         onApply={applySettings}
         onReset={resetSettings}

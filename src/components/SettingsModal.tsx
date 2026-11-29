@@ -13,6 +13,8 @@ interface SettingsModalProps {
   isOpen: boolean;
   settings: ReadBoardSettings;
   speechProvider: "elevenlabs" | "gemini" | "browser";
+  hasElevenLabsKey: boolean;
+  hasDefaultVoiceId: boolean;
   onChange: (next: ReadBoardSettings) => void;
   onApply: () => void;
   onReset: () => void;
@@ -23,6 +25,8 @@ export function SettingsModal({
   isOpen,
   settings,
   speechProvider,
+  hasElevenLabsKey,
+  hasDefaultVoiceId,
   onChange,
   onApply,
   onReset,
@@ -271,7 +275,27 @@ export function SettingsModal({
             </div>
           </div>
 
-          {speechProvider === "gemini" && (
+          {hasElevenLabsKey ? (
+            <div>
+              <label htmlFor="cloneVoiceIdInput" className="block text-sm font-semibold text-slate-800 mb-2">
+                ElevenLabs Clone Voice ID
+              </label>
+              <input
+                id="cloneVoiceIdInput"
+                type="text"
+                value={settings.elevenLabsVoiceId}
+                onChange={(e) =>
+                  onChange({ ...settings, elevenLabsVoiceId: e.target.value })
+                }
+                placeholder={
+                  hasDefaultVoiceId
+                    ? "Using server ELEVENLABS_VOICE_ID (optional override)"
+                    : "Paste your ElevenLabs Voice ID"
+                }
+                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-slate-900"
+              />
+            </div>
+          ) : speechProvider === "gemini" ? (
             <div>
               <label htmlFor="voiceSelect" className="block text-sm font-semibold text-slate-800 mb-2">
                 Voice
@@ -294,7 +318,7 @@ export function SettingsModal({
                 ))}
               </select>
             </div>
-          )}
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2.5 pt-4 border-t border-slate-200">

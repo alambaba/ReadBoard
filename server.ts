@@ -8,7 +8,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const READ_BOARD_CONFIG = {
-  ELEVENLABS_MODEL_ID: "eleven_v4",
+  ELEVENLABS_MODEL_ID: process.env.ELEVENLABS_MODEL_ID?.trim() || "eleven_v4",
+  ELEVENLABS_FALLBACK_MODEL_ID: "eleven_multilingual_v2",
   ELEVENLABS_OUTPUT_FORMAT: "mp3_44100_128",
   GEMINI_TTS_MODEL: "gemini-3.8-flash-lite-tts",
   MAX_TEXT_LENGTH: 5000,
@@ -21,6 +22,8 @@ const ALLOWED_GEMINI_VOICES = new Set([
   "Fenrir",
   "Zephyr",
 ]);
+
+const VOICE_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -38,11 +41,12 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-async function generateElevenLabsSpeech(
+async function requestElevenLabsTts(
   text: string,
   apiKey: string,
-  voiceId: string
-): Promise<{ success: true; audio: string; mimeType: string; provider: "elevenlabs" } | { success: false; error: string; status: number }> {
+  voiceId: string,
+  modelId: string
+): Promise<{ ok: true; audio: string } | { ok: false; status: number; error: string }> {
   const endpoint =
     `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}` +
     `?output_format=${encodeURIComponent(READ_BOARD_CONFIG.ELEVENLABS_OUTPUT_FORMAT)}`;
@@ -55,7 +59,7 @@ async function generateElevenLabsSpeech(
     },
     body: JSON.stringify({
       text,
-      model_id: READ_BOARD_CONFIG.ELEVENLABS_MODEL_ID,
+      model_id: modelId,
     }),
   });
 
@@ -64,10 +68,12 @@ async function generateElevenLabsSpeech(
     let message = `ElevenLabs could not generate speech. HTTP ${response.status}.`;
     try {
       const errorObject = JSON.parse(errorText) as {
-        detail?: { message?: string };
+        detail?: { message?: string } | string;
         message?: string;
       };
-      if (errorObject?.detail?.message) {
+      if (typeof errorObject?.detail === "string") {
+        message = errorObject.detail;
+      } else if (errorObject?.detail?.message) {
         message = errorObject.detail.message;
       } else if (errorObject?.message) {
         message = errorObject.message;
@@ -75,18 +81,60 @@ async function generateElevenLabsSpeech(
     } catch {
       // Keep default HTTP status error message.
     }
-    return { success: false, error: message, status: response.status };
+    return { ok: false, status: response.status, error: message };
   }
 
   const arrayBuffer = await response.arrayBuffer();
   const audioBase64 = Buffer.from(arrayBuffer).toString("base64");
+  return { ok: true, audio: audioBase64 };
+}
 
-  return {
-    success: true,
-    audio: audioBase64,
-    mimeType: "audio/mpeg",
-    provider: "elevenlabs",
-  };
+async function generateElevenLabsSpeech(
+  text: string,
+  apiKey: string,
+  voiceId: string
+): Promise<{ success: true; audio: string; mimeType: string; provider: "elevenlabs" } | { success: false; error: string; status: number }> {
+  const primary = await requestElevenLabsTts(
+    text,
+    apiKey,
+    voiceId,
+    READ_BOARD_CONFIG.ELEVENLABS_MODEL_ID
+  );
+
+  if (primary.ok) {
+    return {
+      success: true,
+      audio: primary.audio,
+      mimeType: "audio/mpeg",
+      provider: "elevenlabs",
+    };
+  }
+
+  // If the configured model ID is unavailable on the account, retry once with multilingual v2.
+  if (
+    READ_BOARD_CONFIG.ELEVENLABS_MODEL_ID !==
+      READ_BOARD_CONFIG.ELEVENLABS_FALLBACK_MODEL_ID &&
+    (primary.status === 400 || primary.status === 404 || primary.status === 422) &&
+    primary.error.toLowerCase().includes("model")
+  ) {
+    const fallback = await requestElevenLabsTts(
+      text,
+      apiKey,
+      voiceId,
+      READ_BOARD_CONFIG.ELEVENLABS_FALLBACK_MODEL_ID
+    );
+    if (fallback.ok) {
+      return {
+        success: true,
+        audio: fallback.audio,
+        mimeType: "audio/mpeg",
+        provider: "elevenlabs",
+      };
+    }
+    return { success: false, error: fallback.error, status: fallback.status };
+  }
+
+  return { success: false, error: primary.error, status: primary.status };
 }
 
 async function generateGeminiSpeech(
@@ -163,7 +211,7 @@ async function startServer() {
     );
 
     const elevenLabsConfigured = hasElevenLabsKey && hasElevenLabsVoice;
-    const provider = elevenLabsConfigured
+    const provider = hasElevenLabsKey
       ? "elevenlabs"
       : hasGeminiKey
         ? "gemini"
@@ -172,6 +220,8 @@ async function startServer() {
     res.json({
       provider,
       elevenLabsConfigured,
+      hasElevenLabsKey,
+      hasDefaultVoiceId: hasElevenLabsVoice,
       geminiConfigured: hasGeminiKey,
       maxTextLength: READ_BOARD_CONFIG.MAX_TEXT_LENGTH,
     });
@@ -199,7 +249,20 @@ async function startServer() {
       }
 
       const elevenApiKey = process.env.ELEVENLABS_API_KEY?.trim();
-      const elevenVoiceId = process.env.ELEVENLABS_VOICE_ID?.trim();
+      const customVoiceId =
+        typeof req.body?.elevenLabsVoiceId === "string"
+          ? req.body.elevenLabsVoiceId.trim()
+          : "";
+      const envVoiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "";
+      const elevenVoiceId = customVoiceId || envVoiceId;
+
+      if (customVoiceId && !VOICE_ID_PATTERN.test(customVoiceId)) {
+        res.status(400).json({
+          success: false,
+          error: "Invalid ElevenLabs Voice ID format.",
+        });
+        return;
+      }
 
       if (elevenApiKey && elevenVoiceId) {
         const result = await generateElevenLabsSpeech(

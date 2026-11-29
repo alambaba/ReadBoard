@@ -9,6 +9,7 @@ export interface ReadBoardSettings {
   fontFamily: string;
   textAlign: TextAlignOption;
   voiceName: GeminiVoiceName;
+  elevenLabsVoiceId: string;
 }
 
 export interface ColorOption {
@@ -32,6 +33,7 @@ export const DEFAULT_SETTINGS: ReadBoardSettings = {
   fontFamily: "Arial, sans-serif",
   textAlign: "center",
   voiceName: "Kore",
+  elevenLabsVoiceId: "",
 };
 
 export const BACKGROUND_COLOR_OPTIONS: ColorOption[] = [
