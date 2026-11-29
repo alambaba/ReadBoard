@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Bell,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  ClipboardPaste,
   Loader2,
   Maximize2,
+  Megaphone,
+  MessageCircle,
   Minimize2,
+  Play,
   Repeat,
-  Share2,
-  SlidersHorizontal,
+  Settings,
   Square,
-  Trash2,
-  Volume2,
+  X,
 } from "lucide-react";
 import { SettingsModal } from "./components/SettingsModal";
 import { ShareFallbackModal } from "./components/ShareFallbackModal";
@@ -20,6 +26,7 @@ import {
   TEXT_STORAGE_KEY,
 } from "./types/readBoard";
 import { isLightColor } from "./utils/color";
+import { playAttentionChime } from "./utils/sound";
 
 function loadSavedText(): string {
   try {
@@ -65,7 +72,7 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastSpokenTextRef = useRef<string>("");
   const abortControllerRef = useRef<AbortController | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const boardInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const lightBoard = isLightColor(settings.pageColor);
 
@@ -79,7 +86,7 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Ignore network errors on optional capability check.
+        // Optional capability probe; safe to ignore offline.
       });
     return () => {
       active = false;
@@ -90,7 +97,7 @@ export default function App() {
     try {
       localStorage.setItem(TEXT_STORAGE_KEY, text);
     } catch {
-      // App stays usable when storage is unavailable.
+      // App remains usable when browser storage is restricted.
     }
   }, [text]);
 
@@ -160,12 +167,12 @@ export default function App() {
   }, []);
 
   const speakText = useCallback(
-    async (overrideText?: string) => {
+    async (overrideText?: string, withChime = false) => {
       const targetText = (overrideText ?? text).trim();
 
       if (!targetText) {
         setStatus("Please type or paste some text first.");
-        textareaRef.current?.focus();
+        boardInputRef.current?.focus();
         return;
       }
 
@@ -181,6 +188,11 @@ export default function App() {
 
       stopVoice(true);
       lastSpokenTextRef.current = targetText;
+
+      if (withChime) {
+        await playAttentionChime();
+      }
+
       setIsGenerating(true);
       setStatus("Generating voice...");
 
@@ -249,6 +261,49 @@ export default function App() {
     [isGenerating, settings.voiceName, speakWithBrowserFallback, stopVoice, text]
   );
 
+  const handlePaste = useCallback(async () => {
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.readText) {
+        setStatus("Tap the board to paste text.");
+        boardInputRef.current?.focus();
+        return;
+      }
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText.trim()) {
+        setStatus("Clipboard is empty.");
+        return;
+      }
+      const next = clipText.slice(0, MAX_TEXT_LENGTH);
+      setText(next);
+      setStatus("Pasted from clipboard");
+    } catch {
+      setStatus("Tap the board and paste directly.");
+      boardInputRef.current?.focus();
+    }
+  }, []);
+
+  const handleClear = useCallback(() => {
+    stopVoice(true);
+    setText("");
+    setStatus("Board cleared");
+    boardInputRef.current?.focus();
+  }, [stopVoice]);
+
+  const adjustFontSize = useCallback((delta: number) => {
+    setSettings((prev) => {
+      const nextSize = Math.min(100, Math.max(20, prev.fontSize + delta));
+      const updated = { ...prev, fontSize: nextSize };
+      setSavedSettingsSnapshot(updated);
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors.
+      }
+      setStatus(`Text size: ${nextSize} px`);
+      return updated;
+    });
+  }, []);
+
   const repeatText = useCallback(() => {
     const target = lastSpokenTextRef.current || text.trim();
     if (!target) {
@@ -291,6 +346,11 @@ export default function App() {
     }
   }, [text]);
 
+  const handleChime = useCallback(async () => {
+    setStatus("Attention chime");
+    await playAttentionChime();
+  }, []);
+
   const openSettings = () => {
     setSavedSettingsSnapshot(settings);
     setIsSettingsOpen(true);
@@ -301,7 +361,7 @@ export default function App() {
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     } catch {
-      // Ignore storage error.
+      // Ignore storage errors.
     }
     setIsSettingsOpen(false);
     setStatus("Settings saved");
@@ -313,7 +373,7 @@ export default function App() {
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(DEFAULT_SETTINGS));
     } catch {
-      // Ignore storage error.
+      // Ignore storage errors.
     }
     setStatus("Default settings restored");
   };
@@ -331,21 +391,19 @@ export default function App() {
     });
   };
 
-  const trimmedDisplayText = text.trim();
-
-  const surfaceChromeClass = lightBoard
-    ? "bg-black/[0.04] border-black/12 text-slate-900"
-    : "bg-white/[0.06] border-white/12 text-white";
-
-  const secondaryButtonClass = lightBoard
-    ? "bg-white text-slate-900 border-slate-300 hover:bg-slate-100"
-    : "bg-white/95 text-slate-900 border-white/20 hover:bg-white";
-
-  const primaryButtonClass = lightBoard
-    ? "bg-slate-900 text-white border-slate-900 hover:bg-slate-800"
-    : "bg-amber-300 text-slate-950 border-amber-200 hover:bg-amber-200";
-
-  const mutedTextClass = lightBoard ? "text-slate-700" : "text-white/75";
+  const subtitleClass = lightBoard ? "text-slate-600" : "text-white/60";
+  const placeholderColorClass = lightBoard
+    ? "placeholder:text-slate-400"
+    : "placeholder:text-white/35";
+  const dockBgClass = lightBoard
+    ? "bg-black/[0.03] border-black/10"
+    : "bg-black border-white/10";
+  const iconBtnHoverClass = lightBoard
+    ? "hover:bg-black/[0.06] active:bg-black/[0.1]"
+    : "hover:bg-white/[0.08] active:bg-white/[0.14]";
+  const exitBtnClass = lightBoard
+    ? "bg-white/90 text-slate-900 border-slate-300 hover:bg-white"
+    : "bg-zinc-900/90 text-white border-white/20 hover:bg-zinc-800";
 
   return (
     <div
@@ -353,52 +411,59 @@ export default function App() {
       style={{ backgroundColor: settings.pageColor, color: settings.textColor }}
     >
       {!isCleanMode && (
-        <header
-          className={`h-14 px-4 sm:px-6 flex items-center justify-between gap-8 border-b shrink-0 ${surfaceChromeClass}`}
-        >
-          <span className="font-display text-lg font-semibold tracking-tight whitespace-nowrap shrink-0">
-            Read Board
-          </span>
-
-          <button
-            type="button"
-            onClick={toggleCleanMode}
-            className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${secondaryButtonClass}`}
-            aria-label="Full screen reading mode"
-          >
-            <Maximize2 className="w-4 h-4" />
-            <span>Full Screen</span>
-          </button>
+        <header className="pt-4 pb-2 px-4 text-center shrink-0">
+          <div className="inline-flex items-center justify-center gap-2.5">
+            <BookOpen
+              className="w-6 h-6 shrink-0"
+              style={{ color: lightBoard ? "#0f172a" : "#60a5fa" }}
+              aria-hidden="true"
+            />
+            <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight whitespace-nowrap">
+              Read Board
+            </h1>
+          </div>
+          <p className={`mt-1 text-xs sm:text-sm ${subtitleClass}`}>
+            Type, read and speak your message
+          </p>
         </header>
       )}
 
       <main
-        className={`flex-1 w-full flex items-center justify-center ${
-          isCleanMode ? "min-h-[100dvh] px-6 py-10 sm:px-14" : "px-5 py-8 sm:px-10 sm:py-12"
+        className={`flex-1 w-full flex flex-col ${
+          isCleanMode
+            ? "min-h-[100dvh] px-5 py-8 sm:px-14 sm:py-12"
+            : "px-4 py-4 sm:px-10 sm:py-6"
         }`}
       >
-        <section
-          aria-live="polite"
+        <textarea
+          ref={boardInputRef}
+          value={text}
           dir="auto"
-          className="w-full max-w-5xl whitespace-pre-wrap break-words leading-[1.45] transition-[font-size] duration-150"
+          maxLength={MAX_TEXT_LENGTH}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              e.preventDefault();
+              speakText();
+            }
+          }}
+          placeholder="هتي پنهنجو پيغام لکو..."
+          aria-label="Message to display and read aloud"
+          className={`flex-1 w-full max-w-5xl mx-auto bg-transparent border-0 outline-none resize-none leading-[1.45] ${placeholderColorClass}`}
           style={{
             fontSize: `${settings.fontSize}px`,
             fontFamily: settings.fontFamily,
             textAlign: settings.textAlign,
             color: settings.textColor,
-            opacity: trimmedDisplayText ? 1 : 0.48,
-            textWrap: "balance",
           }}
-        >
-          {trimmedDisplayText || "Your text will appear here."}
-        </section>
+        />
       </main>
 
       {isCleanMode && (
         <button
           type="button"
           onClick={toggleCleanMode}
-          className={`fixed bottom-5 right-5 z-40 min-h-[44px] px-4 py-2 rounded-xl border shadow-lg text-xs font-semibold flex items-center gap-2 backdrop-blur-md transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${secondaryButtonClass}`}
+          className={`fixed bottom-5 right-5 z-40 min-h-[44px] px-4 py-2 rounded-xl border shadow-lg text-xs font-semibold flex items-center gap-2 backdrop-blur-md transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${exitBtnClass}`}
           aria-label="Exit full screen"
         >
           <Minimize2 className="w-4 h-4" />
@@ -407,59 +472,27 @@ export default function App() {
       )}
 
       {!isCleanMode && (
-        <footer
-          className={`w-full border-t px-4 py-3.5 sm:px-6 sm:py-4 shrink-0 ${surfaceChromeClass}`}
-        >
-          <div className="max-w-4xl mx-auto w-full">
-            <div className="relative">
-              <textarea
-                ref={textareaRef}
-                value={text}
-                dir="auto"
-                maxLength={MAX_TEXT_LENGTH}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    speakText();
-                  }
-                }}
-                placeholder="Type or paste your message here..."
-                aria-label="Message to display and read aloud"
-                className="block w-full min-h-[78px] max-h-[200px] resize-y rounded-xl border border-slate-300 bg-white px-4 py-3 pr-12 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900"
-              />
-              {text.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setText("");
-                    setStatus("Cleared");
-                    textareaRef.current?.focus();
-                  }}
-                  title="Clear text"
-                  aria-label="Clear text"
-                  className="absolute top-2 right-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-3">
+        <footer className={`w-full border-t px-3 pt-2.5 pb-3 shrink-0 ${dockBgClass}`}>
+          <div className="max-w-xl mx-auto w-full">
+            <div className="grid grid-cols-6 gap-1.5 sm:gap-2.5">
               <button
                 type="button"
-                onClick={() => speakText()}
-                disabled={isGenerating}
-                title="Speak"
-                aria-label="Speak"
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 transition-transform active:scale-[0.98] disabled:opacity-70 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${primaryButtonClass}`}
+                onClick={handlePaste}
+                title="Paste"
+                aria-label="Paste"
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
               >
-                {isGenerating ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Volume2 className="w-4 h-4" />
-                )}
-                <span>Speak</span>
+                <ClipboardPaste className="w-6 h-6 text-amber-300" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClear}
+                title="Clear"
+                aria-label="Clear"
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
+              >
+                <X className="w-7 h-7 text-rose-500 stroke-[3]" />
               </button>
 
               <button
@@ -467,10 +500,57 @@ export default function App() {
                 onClick={() => stopVoice(false)}
                 title="Stop"
                 aria-label="Stop"
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${secondaryButtonClass}`}
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
               >
-                <Square className="w-4 h-4" />
-                <span>Stop</span>
+                <span className="w-7 h-7 rounded-md bg-orange-500 flex items-center justify-center shadow-xs">
+                  <Square className="w-3.5 h-3.5 text-white fill-white" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => speakText()}
+                disabled={isGenerating}
+                title="Speak"
+                aria-label="Speak"
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
+              >
+                {isGenerating ? (
+                  <Loader2 className="w-6 h-6 text-lime-400 animate-spin" />
+                ) : (
+                  <Play className="w-6 h-6 text-lime-500 fill-lime-500" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => adjustFontSize(4)}
+                title="Increase text size"
+                aria-label="Increase text size"
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
+              >
+                <ChevronUp className="w-7 h-7 text-cyan-400 stroke-[3]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => adjustFontSize(-4)}
+                title="Decrease text size"
+                aria-label="Decrease text size"
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
+              >
+                <ChevronDown className="w-7 h-7 text-yellow-400 stroke-[3]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => speakText(undefined, true)}
+                disabled={isGenerating}
+                title="Announce"
+                aria-label="Announce"
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
+              >
+                <Megaphone className="w-6 h-6 text-sky-400" />
               </button>
 
               <button
@@ -479,10 +559,11 @@ export default function App() {
                 disabled={isGenerating}
                 title="Repeat"
                 aria-label="Repeat"
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-transform active:scale-[0.98] disabled:opacity-70 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${secondaryButtonClass}`}
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
               >
-                <Repeat className="w-4 h-4" />
-                <span>Repeat</span>
+                <span className="w-7 h-7 rounded-md bg-amber-500 flex items-center justify-center shadow-xs">
+                  <Repeat className="w-4 h-4 text-white stroke-[2.5]" />
+                </span>
               </button>
 
               <button
@@ -490,10 +571,21 @@ export default function App() {
                 onClick={shareText}
                 title="Share"
                 aria-label="Share"
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${secondaryButtonClass}`}
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
               >
-                <Share2 className="w-4 h-4" />
-                <span>Share</span>
+                <span className="w-7 h-7 rounded-full bg-emerald-500 flex items-center justify-center shadow-xs">
+                  <MessageCircle className="w-4 h-4 text-white fill-white" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleChime}
+                title="Attention chime"
+                aria-label="Attention chime"
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
+              >
+                <Bell className="w-6 h-6 text-amber-400 fill-amber-400" />
               </button>
 
               <button
@@ -501,10 +593,9 @@ export default function App() {
                 onClick={openSettings}
                 title="Settings"
                 aria-label="Settings"
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${secondaryButtonClass}`}
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
               >
-                <SlidersHorizontal className="w-4 h-4" />
-                <span>Settings</span>
+                <Settings className="w-6 h-6 text-sky-500" />
               </button>
 
               <button
@@ -512,22 +603,20 @@ export default function App() {
                 onClick={toggleCleanMode}
                 title="Full screen"
                 aria-label="Full screen"
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${secondaryButtonClass}`}
+                className={`min-h-[48px] rounded-xl flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-sky-400 ${iconBtnHoverClass}`}
               >
-                <Maximize2 className="w-4 h-4" />
-                <span>Focus</span>
+                <Maximize2
+                  className={`w-6 h-6 ${lightBoard ? "text-slate-900" : "text-white"}`}
+                />
               </button>
             </div>
 
             <div
-              className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${mutedTextClass}`}
+              role="status"
+              aria-live="polite"
+              className={`mt-2 text-center text-xs min-h-[18px] ${subtitleClass}`}
             >
-              <span role="status" aria-live="polite">
-                {isSpeaking ? "Speaking..." : status}
-              </span>
-              <span className="tabular-nums">
-                {text.length} / {MAX_TEXT_LENGTH} · {settings.fontSize} px
-              </span>
+              {isSpeaking ? "Speaking..." : status}
             </div>
           </div>
         </footer>
